@@ -1,140 +1,81 @@
 import streamlit as st
 import pandas as pd
-import matplotlib.pyplot as plt
 
-# 1. 파일 이름 설정
-EXCEL_FILE = "busan_data.xlsx"
+st.set_page_config(page_title='부산 지하철 무임승차 분석', layout='wide')
+
+st.title('부산 도시철도 무임승차 현황 및 손실 보전 대시보드')
+st.write('부산교통공사 승하차·재무 데이터와 통계청 인구 데이터를 바탕으로 역별 현황과 정책 효과를 확인하는 대시보드입니다.')
 
 @st.cache_data
 def load_data():
-    try:
-        # 각 시트별 데이터 읽기
-        yearly = pd.read_excel(EXCEL_FILE, sheet_name='yearly')
-        stations = pd.read_excel(EXCEL_FILE, sheet_name='stations')
-        pop = pd.read_excel(EXCEL_FILE, sheet_name='pop')
-        forecast = pd.read_excel(EXCEL_FILE, sheet_name='forecast')
-        return yearly, stations, pop, forecast
-    except Exception as e:
-        st.error(f"데이터 파일을 읽는 도중 오류가 발생했습니다: {e}")
-        return None, None, None, None
+    yearly = pd.read_excel('busan_data.xlsx', sheet_name='yearly')
+    stations = pd.read_excel('busan_data.xlsx', sheet_name='stations')
+    pop = pd.read_excel('busan_data.xlsx', sheet_name='pop')
+    forecast = pd.read_excel('busan_data.xlsx', sheet_name='forecast')
+    return yearly, stations, pop, forecast
 
 yearly, stations, pop, forecast = load_data()
 
-# 한글 폰트 깨짐 예방 설정 (기본 폰트 대체)
-plt.rc('font', family='Malgun Gothic') # Windows용 기본
-plt.rcParams['axes.unicode_minus'] = False
+# 사이드바 필터
+st.sidebar.header('조건 설정')
+cluster_option = st.sidebar.selectbox(
+    '역 군집을 선택하세요',
+    options=['전체', '대형 역', '일반 역', '무임 집중 역']
+)
 
-if yearly is not None:
-    st.title("🚇 부산 도시철도 무임승차 현황 및 시뮬레이션")
-    st.markdown("부산 도시철도의 무임승차 손실 현황을 분석하고, 정책 개편에 따른 재정 보전 효과를 탐색하는 대시보드입니다.")
+target_age = st.sidebar.slider('기준 연령 상향 (세)', 66, 75, 70)
+small_fee = st.sidebar.slider('65세 이상 소액 요금 (원)', 0, 1000, 500, step=100)
 
-    # ================= 사이드바 영역 =================
-    st.sidebar.header("🔍 조건 필터 및 시뮬레이션 설정")
-    
-    # 1. 군집 필터
-    cluster_options = ["전체"] + list(stations['군집이름'].unique())
-    selected_cluster = st.sidebar.selectbox("역 군집 분류 선택", cluster_options)
+if cluster_option == '전체':
+    filtered_df = stations
+else:
+    filtered_df = stations[stations['군집이름'] == cluster_option]
 
-    # 2. 정책 시뮬레이션 슬라이더
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("🛠️ 무임 손실 보전 시뮬레이터")
-    selected_age = st.sidebar.slider("기준 나이 설정 (세)", min_value=66, max_value=75, value=70, step=1)
-    selected_fare = st.sidebar.slider("소액 요금 설정 (원)", min_value=0, max_value=1000, value=500, step=100)
+# 1. 역별 군집 KPI
+st.subheader('1. 선택 군집 요약')
+col1, col2, col3 = st.columns(3)
+col1.metric('역 개수', f"{len(filtered_df)}개")
+col2.metric('평균 무임비율', f"{filtered_df['무임비율'].mean():.2f}%")
+col3.metric('월평균 승차인원', f"{filtered_df['월평균승차인원'].mean():,.0f}명")
 
-    # ================= 메인 본문 영역 =================
-    
-    # 역 데이터 필터링
-    if selected_cluster == "전체":
-        filtered_stations = stations
-    else:
-        filtered_stations = stations[stations['군집이름'] == selected_cluster]
+# 데이터 미리보기 & 막대그래프
+st.dataframe(
+    filtered_df.sort_values('무임비율', ascending=False).reset_index(drop=True)
+)
 
-    st.header(f"📊 {selected_cluster} 역 현황 분석")
-    
-    # KPI 지표 표시
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.metric("역 개수", f"{len(filtered_stations)}개")
-    with col2:
-        st.metric("평균 무임비율", f"{filtered_stations['무임비율'].mean():.1f}%")
-    with col3:
-        st.metric("평균 월평균승차인원", f"{filtered_stations['월평균승차인원'].mean():,.0f}명")
+st.subheader('무임비율 상위 10개 역 (%)')
+top10 = filtered_df.sort_values('무임비율', ascending=False).head(10).set_index('역명')['무임비율']
+st.bar_chart(top10)
 
-    # 필터링된 역 테이블
-    st.subheader("🚉 필터링된 지하철역 상세 목록")
-    st.dataframe(filtered_stations, use_container_width=True)
+# 2. 손실 보전 시뮬레이션 (2025년 무임비용 1,854억, 무임승차 111,412천명, 노인비중 80%, 이탈률 20% 가정)
+st.subheader('2. 무임 손실(1,854억 원) 보전 시뮬레이션')
+st.write('노인 비중 80%, 유료 전환 시 이탈률 20%를 가정한 계산 결과입니다.')
 
-    # 무임비율 상위 10개 역 시각화
-    st.subheader("🔝 무임비율 상위 10개 역 분포")
-    top10_stations = filtered_stations.sort_values(by='무임비율', ascending=False).head(10)
-    
-    fig, ax = plt.subplots(figsize=(10, 4.5))
-    ax.bar(top10_stations['역명'], top10_stations['무임비율'], color='dodgerblue', edgecolor='k', alpha=0.8)
-    ax.set_ylabel("무임비율 (%)")
-    ax.set_xticklabels(top10_stations['역명'], rotation=45, ha='right')
-    ax.grid(axis='y', linestyle=':', alpha=0.6)
-    st.pyplot(fig)
+free_cost_2025 = 1854
+free_rides_2025 = 111412 * 1000
+elderly_ratio = 0.8
+churn_rate = 0.2
 
-    # ================= 시뮬레이션 결과 계산 영역 =================
-    st.markdown("---")
-    st.header("💡 정책 도입 시 보전 효과 시뮬레이션")
-    st.markdown("**기본 가정**: 2025년 기준 총 무임비용 **1,854억 원** (고령인구 무임이용 비중 80%, 일반 요금 환원 시 이탈률 20% 적용)")
-    
-    # 상수 정의
-    total_free_rides_2025 = 111412000  # 명
-    cost_per_person = 1664.09         # 원
-    free_ride_cost_2025 = 1854.0      # 억원
+# 연령 상향 계산
+age_ratio = pop[pop['나이'] < target_age]['인구비중'].sum() / 100
+age_rev = free_cost_2025 * elderly_ratio * age_ratio * (1 - churn_rate)
+age_cov = (age_rev / free_cost_2025) * 100
 
-    # 나이 상향에 따른 추가 수입 계산
-    # 연령 분포는 pop 데이터 활용
-    pop_65_plus = pop.copy()
-    pop_65_plus['비중'] = pop_65_plus['인구비중'] / 100
-    pop_65_plus = pop_65_plus.set_index('나이')
-    target_ratio = pop_65_plus.loc[65:selected_age-1, '비중'].sum()
-    
-    # 연령 상향 효과
-    rev_age = (total_free_rides_2025 * target_ratio * 0.8 * cost_per_person) / 1e8  # 억원
-    
-    # 소액 요금 효과
-    rev_fare = (total_free_rides_2025 * 0.8 * selected_fare) / 1e8  # 억원
-    
-    # 합산 효과
-    total_extra_revenue = rev_age + rev_fare
-    total_coverage_ratio = (total_extra_revenue / free_ride_cost_2025) * 100
+# 소액 요금 계산
+fee_rev = (free_rides_2025 * elderly_ratio * (1 - churn_rate) * small_fee) / 1e8
+fee_cov = (fee_rev / free_cost_2025) * 100
 
-    sim_col1, sim_col2, sim_col3 = st.columns(3)
-    with sim_col1:
-        st.metric(f"1) 나이 상향 효과 ({selected_age}세 이상)", f"{rev_age:.1f}억 원")
-    with sim_col2:
-        st.metric(f"2) 소액 요금 효과 ({selected_fare}원 도입)", f"{rev_fare:.1f}억 원")
-    with sim_col3:
-        st.metric("🔥 총 예상 추가수입 (보전율)", f"{total_extra_revenue:.1f}억 원 ({total_coverage_ratio:.1f}%)")
+s1, s2 = st.columns(2)
+s1.metric(f'기준 {target_age}세 상향 시 추가수입', f'{age_rev:.1f}억 원', f'보전율 {age_cov:.1f}%')
+s2.metric(f'소액 요금 {small_fee}원 부과 시 추가수입', f'{fee_rev:.1f}억 원', f'보전율 {fee_cov:.1f}%')
 
-    # ================= 장기 추세 및 예측 영역 =================
-    st.markdown("---")
-    st.header("📈 재정 적자 및 미래 무임비용 전망 추세")
+# 3. 연도별 추이 & 2040 장래추계
+st.subheader('3. 연도별 영업손실 및 무임비용 추이 (억 원)')
+yearly_chart = yearly.copy()
+yearly_chart['연도'] = yearly_chart['연도'].astype(str)
+st.line_chart(yearly_chart.set_index('연도')[['영업손실', '무임비용']])
 
-    col_plot1, col_plot2 = st.columns(2)
-    
-    with col_plot1:
-        st.subheader("연도별 무임비용 vs 영업손실 추이")
-        fig2, ax2 = plt.subplots(figsize=(6, 4.5))
-        ax2.plot(yearly['연도'], yearly['영업손실'], marker='o', color='firebrick', label='영업손실 (억원)')
-        ax2.plot(yearly['연도'], yearly['무임비용'], marker='s', color='orange', label='무임비용 (억원)')
-        ax2.set_xlabel("연도")
-        ax2.set_ylabel("금액 (억원)")
-        ax2.set_xticks(yearly['연도'])
-        ax2.grid(True, linestyle=':', alpha=0.6)
-        ax2.legend()
-        st.pyplot(fig2)
-
-    with col_plot2:
-        st.subheader("2040년 장기 무임비용 예측 전망")
-        fig3, ax3 = plt.subplots(figsize=(6, 4.5))
-        ax3.plot(forecast['연도'], forecast['65세유지_무임비용'], marker='o', color='navy', label='65세 기준 유지')
-        ax3.plot(forecast['연도'], forecast['70세상향_무임비용'], marker='x', color='darkorange', linestyle='--', label='70세 기준 상향')
-        ax3.set_xlabel("연도")
-        ax3.set_ylabel("예상 무임비용 (억원)")
-        ax3.grid(True, linestyle=':', alpha=0.6)
-        ax3.legend()
-        st.pyplot(fig3)
+st.subheader('4. 2026~2040년 예상 무임비용 비교 (억 원)')
+forecast_chart = forecast.copy()
+forecast_chart['연도'] = forecast_chart['연도'].astype(str)
+st.line_chart(forecast_chart.set_index('연도')[['65세유지_무임비용', '70세상향_무임비용']])
